@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trip Builder: drive-time rings</title>
+<meta name="description" content="Set your home, see 1, 2, 4 and 8 hour drive-time rings on a map, find places worth visiting in each ring, and follow a simple exploration plan.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<style>
+/* VOICE: friendly field guide, encouraging, never busy.
+   IDEA: a trail map's contour bands: home in the middle, rings like elevation lines.
+   PICTURE: the live map with four drive-time bands, filling the first screen.
+   COLOUR and TYPE: white paper, deep ink, sunset orange > gold > teal > lake blue by distance; Archivo + Inter.
+   LAYOUT: top bar with home search, map left, plan/places panel right; stacked below 900px. */
+:root{color-scheme:light dark;
+  --bg:light-dark(#ffffff,#0f1a22);--panel:light-dark(#f6f7f5,#16242e);--ink:light-dark(#13232f,#e8eef2);
+  --mute:light-dark(#5b6b76,#9fb0bb);--line:light-dark(#dfe4e2,#263845);
+  --r1:#f0652f;--r2:#e9a900;--r3:#22998b;--r4:#3d62b3;--accent:#f0652f}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip;display:flex;flex-direction:column}
+h1,h2,h3{font-family:Archivo,Inter,sans-serif;margin:0;line-height:1.1}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.top{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:10px max(2vw,14px);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;margin-right:auto}
+.brand h1{font-size:22px;font-weight:800}
+.brand svg{width:34px;height:34px;flex:none}
+.search{position:relative;display:flex;gap:8px;flex:1 1 360px;max-width:560px}
+.search input{flex:1;height:44px;border:1px solid var(--line);border-radius:10px;padding:0 12px;background:var(--bg);font-size:16px}
+.btn{height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel);font-weight:600;white-space:nowrap}
+.btn.primary{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.btn.sm{height:36px;padding:0 10px;font-size:14px;border-radius:8px}
+.sugg{position:absolute;top:48px;left:0;right:0;z-index:1000;background:var(--bg);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px #0003;overflow:hidden}
+.sugg button{display:block;width:100%;text-align:left;border:0;background:none;padding:10px 12px;min-height:44px}
+.sugg button:hover,.sugg button:focus{background:var(--panel)}
+.sugg small{color:var(--mute)}
+main{flex:1;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(360px,1fr);min-height:0}
+#map{min-height:420px;background:var(--panel)}
+.side{display:flex;flex-direction:column;border-left:1px solid var(--line);min-height:0;background:var(--bg)}
+.status{padding:10px 16px;font-size:14px;color:var(--mute);border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center}
+.status .bar{flex:1;height:6px;border-radius:3px;background:var(--line);overflow:hidden}
+.status .bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .4s}
+.status.done .bar{display:none}
+.tabs{display:flex;gap:4px;padding:8px 10px 0;border-bottom:1px solid var(--line);overflow-x:auto}
+.tabs button{border:0;background:none;padding:10px 14px;min-height:44px;font-weight:600;color:var(--mute);border-bottom:3px solid transparent}
+.tabs button[aria-selected=true]{color:var(--ink);border-color:var(--accent)}
+.pane{overflow:auto;padding:16px;flex:1}
+.pane[hidden]{display:none}
+.rings{display:grid;gap:10px}
+.ring{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:12px;border:1px solid var(--line);border-radius:12px}
+.dot{width:14px;height:14px;border-radius:50%;background:var(--c)}
+.ring h3{font-size:17px}
+.ring p{margin:0;grid-column:2/4;color:var(--mute);font-size:14px}
+.ring select{height:40px;border-radius:8px;border:1px solid var(--line);background:var(--bg);padding:0 8px;font-size:15px}
+.meter{grid-column:2/4;height:6px;border-radius:3px;background:var(--line);overflow:hidden}.meter i{display:block;height:100%;background:var(--c)}
+.lead{font-size:15px;color:var(--mute);margin:0 0 14px}
+.month{margin:20px 0 8px;font-size:13px;font-weight:600;color:var(--mute);text-transform:none}
+.trip{display:grid;grid-template-columns:64px minmax(0,1fr);gap:12px;padding:12px 0;border-top:1px solid var(--line)}
+.when{font-family:Archivo,sans-serif;line-height:1}
+.when b{display:block;font-size:26px;font-weight:800}
+.when span{font-size:13px;color:var(--mute)}
+.trip h3{font-size:17px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.tag{font:600 12px/1 Inter,sans-serif;padding:5px 8px;border-radius:20px;background:color-mix(in srgb,var(--c) 18%,transparent);color:var(--ink);white-space:nowrap}
+.meta{font-size:14px;color:var(--mute);margin:2px 0 8px}
+.acts{display:flex;gap:6px;flex-wrap:wrap}
+.acts a{display:inline-flex;align-items:center;height:36px;padding:0 10px;border-radius:8px;border:1px solid var(--line);font-size:14px;font-weight:600;color:inherit;text-decoration:none}
+.trip.done h3{text-decoration:line-through;text-decoration-color:var(--mute)}
+.note{display:flex;gap:6px;margin-top:8px}.note input{flex:1;height:36px;border:1px solid var(--line);border-radius:8px;padding:0 10px;background:var(--bg);font-size:16px}
+.memo{font-size:14px;margin-top:6px;padding:8px 10px;border-radius:8px;background:var(--panel)}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.chips button{height:36px;padding:0 12px;border-radius:18px;border:1px solid var(--line);background:var(--bg);font-size:14px;font-weight:600}
+.chips button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.place{padding:10px 0;border-top:1px solid var(--line)}
+.place h3{font-size:16px}
+.empty{color:var(--mute);font-size:15px;padding:20px 0}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+.keybox{display:grid;gap:8px;margin-top:10px;padding:12px;border:1px dashed var(--line);border-radius:12px;font-size:14px}
+.keybox input{height:40px;border:1px solid var(--line);border-radius:8px;padding:0 10px;background:var(--bg);font-size:16px}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:14px;z-index:2000;opacity:0;transition:opacity .3s;pointer-events:none}
+.toast.on{opacity:1}
+.leaflet-container{font:inherit}
+.leaflet-popup-content{font-size:14px}
+.legend{background:var(--bg);color:var(--ink);padding:8px 10px;border-radius:10px;box-shadow:0 2px 10px #0003;font-size:13px;line-height:1.7}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+@media(max-width:900px){main{grid-template-columns:1fr;grid-template-rows:55vh auto}.side{border-left:0;border-top:1px solid var(--line)}.pane{overflow:visible}}
+@media(max-width:600px){.brand h1{font-size:19px}.search{flex-basis:100%;flex-wrap:wrap}.search input{flex-basis:100%}.search .btn{flex:1}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="19" fill="#3d62b3" opacity=".25"/><circle cx="20" cy="20" r="14" fill="#22998b" opacity=".35"/><circle cx="20" cy="20" r="9" fill="#e9a900" opacity=".5"/><circle cx="20" cy="20" r="5" fill="#f0652f"/></svg>
+    <h1>Trip Builder</h1>
+  </div>
+  <form class="search" id="searchForm" autocomplete="off">
+    <input id="q" type="search" placeholder="Set home: city, address or zip" aria-label="Home location">
+    <button class="btn primary" type="submit">Set home</button>
+    <button class="btn" type="button" id="locate" title="Use my current location">Use my location</button>
+    <div class="sugg" id="sugg" hidden></div>
+  </form>
+</header>
+<main>
+  <div id="map" role="region" aria-label="Map of drive-time rings"></div>
+  <section class="side">
+    <div class="status" id="status"><span id="statusText">Starting…</span><div class="bar"><i id="bar"></i></div></div>
+    <nav class="tabs" role="tablist">
+      <button role="tab" aria-selected="true" data-tab="plan">Plan</button>
+      <button role="tab" aria-selected="false" data-tab="places">Places</button>
+      <button role="tab" aria-selected="false" data-tab="rings">Rings</button>
+      <button role="tab" aria-selected="false" data-tab="events">Events</button>
+      <button role="tab" aria-selected="false" data-tab="memories">Memories</button>
+    </nav>
+    <div class="pane" id="pane-plan"></div>
+    <div class="pane" id="pane-places" hidden></div>
+    <div class="pane" id="pane-rings" hidden></div>
+    <div class="pane" id="pane-events" hidden></div>
+    <div class="pane" id="pane-memories" hidden></div>
+  </section>
+</main>
+<div class="toast" id="toast" role="status"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<script>
+{
+// ---------- config ----------
+const RINGS=[
+  {h:1,name:'Ring 1',label:'Up to 1 hr',color:'#f0652f',every:1},
+  {h:2,name:'Ring 2',label:'1 to 2 hrs',color:'#e9a900',every:2},
+  {h:4,name:'Ring 3',label:'2 to 4 hrs',color:'#22998b',every:4},
+  {h:8,name:'Ring 4',label:'4 to 8 hrs',color:'#3d62b3',every:13}];
+const CADENCE=[[1,'Every week'],[2,'Every 2 weeks'],[4,'Every month'],[8,'Every 2 months'],[13,'Every quarter'],[26,'Every 6 months']];
+const DEFAULT_HOME={lat:39.7392,lon:-104.9903,name:'Denver, Colorado'};
+const OSRM='https://router.project-osrm.org/table/v1/driving/';
+const BEARINGS=24, DISTS=[10,20,32,45,60,75,95,115,140,165,195,230,270,315,365,420,480,545,615,690,770,850,935,1020];
+const CATS={Q46169:'National park',Q893775:'National monument',Q612741:'National forest',Q570116:'Attraction',Q33506:'Museum',
+  Q130003:'Ski area',Q177380:'Hot spring',Q34038:'Waterfall',Q43501:'Zoo',Q194195:'Amusement park',Q167346:'Garden',
+  Q74047:'Ghost town',Q35509:'Cave',Q150784:'Canyon',Q22698:'Park',Q131734:'Brewery',Q156362:'Winery',Q15243209:'Historic district'};
+const CATW={'National park':1.6,'National monument':1.4,'State park':1.3,'Hot spring':1.3,'Canyon':1.25,'Waterfall':1.2,'Ski area':1.1,
+  'Ghost town':.85,'Park':.8,'Brewery':.9,'Winery':.95,'Historic district':.9};
+const SEASON={winter:['Ski area','Hot spring','Museum'],summer:['National park','State park','Waterfall','Canyon','National forest','Ghost town']};
+
+// ---------- small helpers ----------
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const store={get(k,d){try{const v=localStorage.getItem('tb:'+k);return v?JSON.parse(v):d}catch{return d}},
+  set(k,v){try{localStorage.setItem('tb:'+k,JSON.stringify(v))}catch{}}};
+const toast=m=>{const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('on'),2600)};
+const fmtMin=m=>m==null?'':m<10?'under 10 min':m<60?`${Math.round(m)} min`:`${Math.floor(m/60)} hr ${String(Math.round(m%60)).padStart(2,'0')} min`;
+const R=6371;
+function dest(lat,lon,brg,km){const d=km/R,b=brg*Math.PI/180,p1=lat*Math.PI/180,l1=lon*Math.PI/180;
+  const p2=Math.asin(Math.sin(p1)*Math.cos(d)+Math.cos(p1)*Math.sin(d)*Math.cos(b));
+  const l2=l1+Math.atan2(Math.sin(b)*Math.sin(d)*Math.cos(p1),Math.cos(d)-Math.sin(p1)*Math.sin(p2));
+  return [p2*180/Math.PI,((l2*180/Math.PI)+540)%360-180]}
+function inPoly(lat,lon,poly){let ins=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const [yi,xi]=poly[i],[yj,xj]=poly[j];
+  if(((yi>lat)!==(yj>lat))&&(lon<(xj-xi)*(lat-yi)/(yj-yi)+xi))ins=!ins}return ins}
+function setStatus(text,pct){$('#statusText').textContent=text;$('#bar').style.width=(pct||0)+'%';$('#status').classList.toggle('done',pct==null)}
+async function getJSON(url,opt={},tries=3){for(let i=0;i<tries;i++){try{const r=await fetch(url,opt);
+  if(r.status===429||r.status>=500){await sleep(1500*(i+1));continue}if(!r.ok)throw new Error('HTTP '+r.status);return await r.json()}
+  catch(e){if(i===tries-1)throw e;await sleep(1200*(i+1))}}throw new Error('Service busy')}
+
+// ---------- state ----------
+let home=store.get('home',DEFAULT_HOME);
+let cad=store.get('cadence',RINGS.map(r=>r.every));
+let visited=store.get('visited',{});   // qid -> {date,note,name,ring}
+let swaps=store.get('swaps',{});       // slotKey -> qid
+let skipped=store.get('skipped',[]);   // qids the user doesn't want suggested
+let tmKey=store.get('tmkey','');
+let data=null; // {polys,places}
+let filter={ring:0,cat:''};
+
+// ---------- drive-time rings via OSRM table ----------
+async function osrmDurations(src,pts,onProgress){
+  const out=new Array(pts.length);let size=90,i=0;
+  while(i<pts.length){const chunk=pts.slice(i,i+size);
+    const coords=[src,...chunk].map(p=>p[1].toFixed(5)+','+p[0].toFixed(5)).join(';');
+    let j;try{j=await getJSON(OSRM+coords+'?sources=0&annotations=duration')}catch(e){if(size>25){size=Math.floor(size/2);continue}throw e}
+    if(j.code!=='Ok'){if(size>25){size=Math.floor(size/2);continue}throw new Error('Routing: '+j.code)}
+    chunk.forEach((p,k)=>{const d=j.durations[0][k+1],snap=j.destinations[k+1]?.distance;out[i+k]={min:d==null?null:d/60,snap}});
+    i+=chunk.length;onProgress&&onProgress(i/pts.length);await sleep(250)}
+  return out}
+
+async function buildRings(h,onP){
+  const pts=[],meta=[];
+  for(let b=0;b<BEARINGS;b++)for(const d of DISTS){pts.push(dest(h.lat,h.lon,b*360/BEARINGS,d));meta.push([b,d])}
+  const res=await osrmDurations([h.lat,h.lon],pts,onP);
+  const radii=RINGS.map(()=>new Array(BEARINGS).fill(0));
+  for(let b=0;b<BEARINGS;b++){
+    // samples along this bearing that snapped to a road nearby; add walking-ish penalty for snap distance
+    const s=[{d:0,m:0}];
+    meta.forEach(([bb,d],k)=>{if(bb!==b)return;const r=res[k];if(!r||r.min==null||r.snap>12000)return;s.push({d,m:r.min+r.snap/1000*1.5})});
+    RINGS.forEach((ring,ri)=>{const T=ring.h*60;let best=0;
+      for(let k=1;k<s.length;k++){if(s[k].m<=T){best=s[k].d;const nx=s[k+1];if(nx&&nx.m>T){best=s[k].d+(nx.d-s[k].d)*(T-s[k].m)/(nx.m-s[k].m)}}}
+      if(best===0&&s.length>1){const f=s[1];best=f.m>0?Math.min(f.d,f.d*T/f.m):f.d}
+      radii[ri][b]=best});
+  }
+  // smooth across bearings and keep rings nested
+  const sm=radii.map(r=>r.map((v,i)=>{const a=r[(i+BEARINGS-1)%BEARINGS],c=r[(i+1)%BEARINGS];return .25*a+.5*v+.25*c}));
+  for(let ri=1;ri<sm.length;ri++)sm[ri]=sm[ri].map((v,i)=>Math.max(v,sm[ri-1][i]*1.08));
+  // densify: 4 points per bearing step for rounder shapes
+  return sm.map(r=>{const poly=[];for(let i=0;i<BEARINGS;i++){const a=r[i],c=r[(i+1)%BEARINGS];
+    for(let t=0;t<4;t++){const brg=(i+t/4)*360/BEARINGS;poly.push(dest(h.lat,h.lon,brg,a+(c-a)*t/4).map(v=>+v.toFixed(4)))}}return poly});
+}
+
+// ---------- places via Wikidata ----------
+function sparql(h,degLat,classes,minSl,limit){
+  const dLon=Math.min(degLat/Math.cos(h.lat*Math.PI/180),25);
+  return `SELECT ?item ?itemLabel ?cls ?lat ?lon ?sl ?article WHERE {
+ { VALUES ?cls { ${classes.map(c=>'wd:'+c).join(' ')} } } UNION { ?cls wdt:P279 wd:Q16023747 }
+ ?item wdt:P31 ?cls; p:P625/psv:P625 [wikibase:geoLatitude ?lat; wikibase:geoLongitude ?lon]; wikibase:sitelinks ?sl.
+ FILTER(?sl >= ${minSl} && ?lat > ${(h.lat-degLat).toFixed(3)} && ?lat < ${(h.lat+degLat).toFixed(3)} && ?lon > ${(h.lon-dLon).toFixed(3)} && ?lon < ${(h.lon+dLon).toFixed(3)})
+ OPTIONAL { ?article schema:about ?item; schema:isPartOf <https://en.wikipedia.org/> }
+ SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
+} ORDER BY DESC(?sl) LIMIT ${limit}`}
+async function wd(q){const j=await getJSON('https://query.wikidata.org/sparql?format=json&query='+encodeURIComponent(q),{headers:{Accept:'application/sparql-results+json'}});return j.results.bindings}
+
+async function fetchPlaces(h,polys){
+  const big=['Q46169','Q893775','Q612741','Q570116','Q33506','Q130003','Q177380','Q34038','Q43501','Q194195','Q167346','Q74047','Q35509','Q150784'];
+  const near=[...big,'Q22698','Q131734','Q156362','Q15243209'];
+  const [wide,close]=await Promise.all([wd(sparql(h,8.6,big,4,700)),wd(sparql(h,2.4,near,1,600)).catch(()=>[])]);
+  const seen=new Map();
+  for(const b of [...close,...wide]){const id=b.item.value.split('/').pop();if(seen.has(id))continue;
+    const name=b.itemLabel?.value||'';if(!name||/^Q\d+$/.test(name))continue;
+    const clsId=b.cls.value.split('/').pop();const cat=CATS[clsId]||'State park';
+    seen.set(id,{id,name,cat,lat:+b.lat.value,lon:+b.lon.value,sl:+b.sl.value,wiki:b.article?.value||''})}
+  const out=[];
+  for(const p of seen.values()){const ri=polys.findIndex(poly=>inPoly(p.lat,p.lon,poly));if(ri<0)continue;p.ring=ri;out.push(p)}
+  return out}
+
+function season(){const m=new Date().getMonth();return m>=10||m<=2?'winter':m>=5&&m<=8?'summer':''}
+function score(p){const s=season();let w=Math.log(p.sl+2)*(CATW[p.cat]||1);if(s&&SEASON[s].includes(p.cat))w*=1.25;return w}
+const inSeason=p=>{const s=season();return s&&SEASON[s].includes(p.cat)};
+
+async function routeShortlist(h,places){
+  const pick=[];RINGS.forEach((_,ri)=>{pick.push(...places.filter(p=>p.ring===ri).sort((a,b)=>score(b)-score(a)).slice(0,30))});
+  const res=await osrmDurations([h.lat,h.lon],pick.map(p=>[p.lat,p.lon]));
+  pick.forEach((p,i)=>{const r=res[i];if(!r||r.min==null||r.snap>15000)return;p.min=Math.round(r.min+r.snap/1000*1.5);
+    const ri=RINGS.findIndex(x=>p.min<=x.h*60);p.ring=ri<0?-1:ri});
+  return places.filter(p=>p.ring>=0)}
+
+// ---------- map ----------
+let map,ringLayer,placeLayer,homeMarker;
+function initMap(){
+  map=L.map('map',{zoomControl:true}).setView([home.lat,home.lon],6);
+  const attr=' · routing <a href="https://project-osrm.org/">OSRM</a> · places <a href="https://www.wikidata.org/">Wikidata</a>';
+  const esri=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',{maxZoom:18,
+    attribution:'Tiles &copy; Esri, HERE, Garmin, USGS, OpenStreetMap contributors'+attr}).addTo(map);
+  let fails=0;esri.on('tileerror',()=>{if(++fails===6){map.removeLayer(esri);L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18,
+    attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'+attr}).addTo(map)}});
+  ringLayer=L.layerGroup().addTo(map);placeLayer=L.layerGroup().addTo(map);
+  const lg=L.control({position:'bottomleft'});lg.onAdd=()=>{const d=L.DomUtil.create('div','legend');
+    d.innerHTML=RINGS.map(r=>`<div><i style="background:${r.color}"></i>${r.name} · ${r.label}</div>`).join('');return d};lg.addTo(map);
+  map.on('click',e=>{if(e.originalEvent.shiftKey)setHome({lat:e.latlng.lat,lon:e.latlng.lng,name:'Dropped pin'})});
+}
+function drawRings(){ringLayer.clearLayers();
+  for(let i=RINGS.length-1;i>=0;i--){const outer=data.polys[i],inner=i?data.polys[i-1]:null;
+    L.polygon(inner?[outer,inner]:[outer],{color:RINGS[i].color,weight:2,fillColor:RINGS[i].color,fillOpacity:.16,interactive:false}).addTo(ringLayer)}
+  if(homeMarker)homeMarker.remove();
+  homeMarker=L.circleMarker([home.lat,home.lon],{radius:9,color:'#fff',weight:3,fillColor:'#13232f',fillOpacity:1}).addTo(map).bindTooltip('Home: '+home.name);
+  map.fitBounds(L.polygon(data.polys[3]).getBounds(),{padding:[20,20]})}
+function drawPlaces(){placeLayer.clearLayers();
+  for(const p of visiblePlaces().slice(0,250)){
+    L.circleMarker([p.lat,p.lon],{radius:visited[p.id]?7:5,color:visited[p.id]?'#13232f':'#fff',weight:visited[p.id]?2:1,fillColor:RINGS[p.ring].color,fillOpacity:.95})
+      .bindPopup(()=>popupHtml(p)).addTo(placeLayer)}}
+function popupHtml(p){return `<b>${esc(p.name)}</b><br>${esc(p.cat)} · ${RINGS[p.ring].name}${p.min?' · '+fmtMin(p.min)+' drive':''}<br>
+  ${p.wiki?`<a href="${esc(p.wiki)}" target="_blank" rel="noopener">Wikipedia</a> · `:''}<a href="${dirUrl(p)}" target="_blank" rel="noopener">Directions</a>`}
+const dirUrl=p=>`https://www.google.com/maps/dir/?api=1&origin=${home.lat},${home.lon}&destination=${p.lat},${p.lon}`;
+const eventsUrl=(p,d)=>`https://www.google.com/search?q=${encodeURIComponent(`events near ${p.name} ${d.toLocaleString('en-US',{month:'long',year:'numeric'})}`)}`;
+
+// ---------- plan ----------
+function nextSaturday(){const d=new Date();d.setHours(12,0,0,0);d.setDate(d.getDate()+((6-d.getDay()+7)%7));return d}
+function buildPlan(weeks=26){
+  if(!data)return[];
+  const queues=RINGS.map((_,ri)=>data.places.filter(p=>p.ring===ri&&!skipped.includes(p.id)).sort((a,b)=>(visited[a.id]?1:0)-(visited[b.id]?1:0)||score(b)-score(a)));
+  const used=new Set(),lastCat=RINGS.map(()=>'');const offs=[0,1,2,5];const start=nextSaturday();const slots=[];
+  for(let w=0;w<weeks;w++){
+    const sat=new Date(start);sat.setDate(sat.getDate()+w*7);
+    const due=RINGS.map((_,ri)=>w>=offs[ri]%cad[ri]&&(w-offs[ri]%cad[ri])%cad[ri]===0);
+    const days={};
+    for(let ri=3;ri>=0;ri--){if(!due[ri])continue;
+      let day=ri===3?'weekend':ri===1?'sun':'sat';
+      if(ri===3){if(days.sat||days.sun)continue;days.sat=days.sun=1}
+      else if(days[day]){day=day==='sat'?'sun':'sat';if(days[day])continue}
+      days[day]=1;
+      const key=`${sat.toISOString().slice(0,10)}-${ri}`;
+      let p=swaps[key]&&data.places.find(x=>x.id===swaps[key]);
+      if(!p){const q=queues[ri];p=q.find(x=>!used.has(x.id)&&x.cat!==lastCat[ri])||q.find(x=>!used.has(x.id))}
+      if(!p)continue;used.add(p.id);lastCat[ri]=p.cat;
+      const date=new Date(sat);if(day==='sun')date.setDate(date.getDate()+1);
+      slots.push({key,ri,p,date,day})}}
+  return slots.sort((a,b)=>a.date-b.date||b.ri-a.ri)}
+
+function renderPlan(){const el=$('#pane-plan');
+  if(!data){el.innerHTML='<p class="empty">Your plan appears once the rings are drawn.</p>';return}
+  const slots=buildPlan();renderPlan.slots=slots;
+  let html=`<p class="lead">From <b>${esc(home.name)}</b>: ${RINGS.map((r,i)=>`<span class="tag" style="--c:${r.color}">${r.name} ${CADENCE.find(c=>c[0]===cad[i])?.[1].toLowerCase()}</span>`).join(' ')}</p>
+  <div class="row"><button class="btn sm" id="copyPlan">Copy plan</button><button class="btn sm" id="icsPlan">Add to calendar (.ics)</button></div>`;
+  let month='';
+  for(const s of slots){const m=s.date.toLocaleString('en-US',{month:'long',year:'numeric'});if(m!==month){month=m;html+=`<h2 class="month">${m}</h2>`}
+    const v=visited[s.p.id],r=RINGS[s.ri];
+    html+=`<article class="trip${v?' done':''}" style="--c:${r.color}" data-key="${esc(s.key)}">
+      <div class="when"><b>${s.date.getDate()}</b><span>${s.day==='weekend'?'Weekend':s.date.toLocaleString('en-US',{weekday:'short'})}</span></div>
+      <div><h3>${esc(s.p.name)} <span class="tag">${r.name}</span>${inSeason(s.p)?'<span class="tag" style="--c:#22998b">In season</span>':''}</h3>
+      <div class="meta">${esc(s.p.cat)}${s.p.min!=null?' · '+fmtMin(s.p.min)+' drive':''}${s.ri===3?' · plan an overnight':''}</div>
+      <div class="acts"><button class="btn sm" data-act="done">${v?'Undo':'Done'}</button><button class="btn sm" data-act="swap">Swap</button>
+      <a href="${dirUrl(s.p)}" target="_blank" rel="noopener">Directions</a><a href="${eventsUrl(s.p,s.date)}" target="_blank" rel="noopener">Events nearby</a>
+      ${s.p.wiki?`<a href="${esc(s.p.wiki)}" target="_blank" rel="noopener">About</a>`:''}</div>
+      ${v&&v.note?`<div class="memo">${esc(v.note)}</div>`:''}</div></article>`}
+  if(!slots.length)html+='<p class="empty">No places found in your rings yet. Try another home location.</p>';
+  el.innerHTML=html}
+
+function planText(){return (renderPlan.slots||[]).map(s=>`${s.date.toDateString()} · ${RINGS[s.ri].name} · ${s.p.name} (${s.p.cat}${s.p.min?', '+fmtMin(s.p.min):''})`).join('\n')}
+function ics(){const pad=n=>String(n).padStart(2,'0'),ds=d=>`${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}`;
+  const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Trip Builder//EN'];
+  for(const s of renderPlan.slots||[]){const end=new Date(s.date);end.setDate(end.getDate()+(s.day==='weekend'?2:1));
+    lines.push('BEGIN:VEVENT',`UID:${s.key}@tripbuilder`,`DTSTAMP:${ds(new Date())}T000000Z`,`DTSTART;VALUE=DATE:${ds(s.date)}`,`DTEND;VALUE=DATE:${ds(end)}`,
+      `SUMMARY:${RINGS[s.ri].name}: ${s.p.name.replace(/[,;]/g,' ')}`,`DESCRIPTION:${s.p.cat}${s.p.min?' - '+fmtMin(s.p.min)+' drive':''}`,`GEO:${s.p.lat};${s.p.lon}`,'END:VEVENT')}
+  lines.push('END:VCALENDAR');return lines.join('\r\n')}
+
+// ---------- places / rings / events / memories panes ----------
+function visiblePlaces(){if(!data)return[];return data.places.filter(p=>(!filter.ring||p.ring===filter.ring-1)&&(!filter.cat||p.cat===filter.cat)).sort((a,b)=>score(b)-score(a))}
+function renderPlaces(){const el=$('#pane-places');if(!data){el.innerHTML='<p class="empty">Loading places…</p>';return}
+  const cats=[...new Set(data.places.filter(p=>!filter.ring||p.ring===filter.ring-1).map(p=>p.cat))].sort();
+  const list=visiblePlaces();
+  el.innerHTML=`<div class="chips" aria-label="Ring filter">${['All rings',...RINGS.map(r=>r.name)].map((n,i)=>`<button data-ring="${i}" aria-pressed="${filter.ring===i}">${n} (${i?data.places.filter(p=>p.ring===i-1).length:data.places.length})</button>`).join('')}</div>
+  <div class="chips" aria-label="Category filter"><button data-cat="" aria-pressed="${!filter.cat}">Everything</button>${cats.map(c=>`<button data-cat="${esc(c)}" aria-pressed="${filter.cat===c}">${esc(c)}</button>`).join('')}</div>
+  ${list.slice(0,150).map(p=>`<div class="place" style="--c:${RINGS[p.ring].color}"><h3>${esc(p.name)}</h3>
+   <div class="meta"><span class="tag">${RINGS[p.ring].name}</span> ${esc(p.cat)}${p.min?' · '+fmtMin(p.min):''}${visited[p.id]?' · visited':''}</div>
+   <div class="acts"><button class="btn sm" data-fly="${esc(p.id)}">Show on map</button><a href="${dirUrl(p)}" target="_blank" rel="noopener">Directions</a>
+   ${p.wiki?`<a href="${esc(p.wiki)}" target="_blank" rel="noopener">About</a>`:''}<button class="btn sm" data-skip="${esc(p.id)}">${skipped.includes(p.id)?'Suggest again':'Not for me'}</button></div></div>`).join('')||'<p class="empty">Nothing matches that filter.</p>'}
+  ${list.length>150?`<p class="empty">Showing the top 150 of ${list.length}.</p>`:''}`}
+
+function renderRings(){const el=$('#pane-rings');
+  el.innerHTML=`<p class="lead">Each ring is how far you can drive in that time, measured along real roads. Set how often you want to explore each one.</p><div class="rings">
+  ${RINGS.map((r,i)=>{const n=data?data.places.filter(p=>p.ring===i).length:0,v=data?data.places.filter(p=>p.ring===i&&visited[p.id]).length:0;
+   return `<div class="ring" style="--c:${r.color}"><span class="dot"></span><h3>${r.name} · ${r.label}</h3>
+   <select data-cad="${i}" aria-label="${r.name} cadence">${CADENCE.map(([w,l])=>`<option value="${w}"${cad[i]===w?' selected':''}>${l}</option>`).join('')}</select>
+   <p>${n} places found · ${v} explored</p><div class="meter"><i style="width:${n?Math.round(v/n*100):0}%"></i></div></div>`}).join('')}</div>
+   <p class="lead" style="margin-top:16px">Suggested rhythm: ring 1 weekly, ring 2 every other week, ring 3 every month or two, ring 4 every quarter to six months. Bigger trips take the weekend; smaller ones shift to the free day.</p>
+   <div class="row"><button class="btn sm" id="refresh">Redraw rings</button><button class="btn sm" id="resetPlan">Reset swaps</button></div>
+   <p class="lead" style="font-size:13px">Shift-click the map to set home by dropping a pin. Drive times come from the free OSRM demo router and don't include traffic.</p>`}
+
+async function renderEvents(){const el=$('#pane-events');
+  el.innerHTML=`<p class="lead">Live events need a free Ticketmaster Discovery API key (developer.ticketmaster.com). It stays in this browser only. Without one, each trip in your plan has an "Events nearby" search link.</p>
+  <form class="keybox" id="keyForm"><label for="tmk">Ticketmaster API key</label><input id="tmk" value="${esc(tmKey)}" placeholder="Paste your consumer key" autocomplete="off">
+  <div class="acts"><button class="btn sm primary" type="submit">Save and load events</button>${tmKey?'<button class="btn sm" type="button" id="clearKey">Remove key</button>':''}</div></form><div id="evList"></div>`;
+  if(!tmKey||!data)return;
+  const box=$('#evList');box.innerHTML='<p class="empty">Loading events…</p>';
+  try{const radius=Math.round(Math.max(...data.polys[3].map(([la,lo])=>L.latLng(la,lo).distanceTo([home.lat,home.lon])))/1609);
+    const j=await getJSON(`https://app.ticketmaster.com/discovery/v2/events.json?apikey=${encodeURIComponent(tmKey)}&latlong=${home.lat.toFixed(4)},${home.lon.toFixed(4)}&radius=${Math.min(radius,700)}&unit=miles&size=150&sort=date,asc`,{},1);
+    const evs=(j._embedded?.events||[]).map(e=>{const v=e._embedded?.venues?.[0];const la=+v?.location?.latitude,lo=+v?.location?.longitude;
+      return {name:e.name,url:e.url,date:e.dates?.start?.localDate||'',venue:v?.name||'',city:v?.city?.name||'',ring:la?data.polys.findIndex(p=>inPoly(la,lo,p)):-1}}).filter(e=>e.ring>=0);
+    box.innerHTML=RINGS.map((r,i)=>{const list=evs.filter(e=>e.ring===i).slice(0,12);return `<h2 class="month" style="color:${r.color}">${r.name} · ${r.label}</h2>`+
+      (list.map(e=>`<div class="place"><h3>${esc(e.name)}</h3><div class="meta">${esc(e.date)} · ${esc(e.venue)}, ${esc(e.city)}</div>
+      ${/^https:\/\//.test(e.url)?`<div class="acts"><a href="${esc(e.url)}" target="_blank" rel="noopener">Tickets</a></div>`:''}</div>`).join('')||'<p class="empty">No events found here.</p>')}).join('')}
+  catch(e){box.innerHTML=`<p class="empty">Couldn't load events (${esc(e.message)}). Check the key and try again.</p>`}}
+
+function renderMemories(){const el=$('#pane-memories');const list=Object.entries(visited).sort((a,b)=>b[1].date.localeCompare(a[1].date));
+  el.innerHTML=`<p class="lead">Every trip you mark done lands here, with a note about what made it worth it.</p>`+
+  (list.map(([id,v])=>`<div class="place" style="--c:${RINGS[v.ring]?.color||'#999'}"><h3>${esc(v.name)}</h3><div class="meta"><span class="tag">${RINGS[v.ring]?.name||''}</span> ${esc(v.date)}</div>
+   <div class="note"><input data-note="${esc(id)}" value="${esc(v.note||'')}" placeholder="What do you want to remember?" aria-label="Note for ${esc(v.name)}"></div></div>`).join('')
+  ||'<p class="empty">No trips marked done yet. Tap Done on a plan item after you go.</p>')}
+
+function renderAll(){renderPlan();renderPlaces();renderRings();renderMemories();if(data)drawPlaces()}
+
+// ---------- load ----------
+async function load(force){
+  data=null;renderAll();
+  const key='data:'+home.lat.toFixed(3)+','+home.lon.toFixed(3);
+  const cached=!force&&store.get(key,null);
+  if(cached&&Date.now()-cached.t<30*864e5){data=cached;setStatus(`Showing rings from ${home.name}`);drawRings();renderAll();return}
+  try{
+    setStatus('Measuring drive times in every direction…',5);
+    const polys=await buildRings(home,f=>setStatus('Measuring drive times in every direction…',5+f*55));
+    data={polys,places:[],t:Date.now()};drawRings();
+    setStatus('Finding places worth the drive…',65);
+    let places=await fetchPlaces(home,polys);
+    setStatus('Checking drive times to top picks…',85);
+    try{places=await routeShortlist(home,places)}catch{}
+    data={polys,places,t:Date.now()};store.set(key,data);
+    setStatus(`${places.length} places across your four rings`);renderAll();
+  }catch(e){setStatus('Something went wrong: '+e.message+'. Try again in a minute.');console.error(e)}}
+
+function setHome(h){home={lat:+h.lat,lon:+h.lon,name:h.name};store.set('home',home);$('#q').value='';load()}
+
+// ---------- events ----------
+let gt;
+$('#q').addEventListener('input',e=>{clearTimeout(gt);const v=e.target.value.trim();if(v.length<3){$('#sugg').hidden=true;return}gt=setTimeout(()=>suggest(v),300)});
+async function suggest(v){try{const j=await getJSON('https://photon.komoot.io/api/?limit=5&lang=en&q='+encodeURIComponent(v),{},1);
+  const items=j.features.map(f=>{const p=f.properties,[lon,lat]=f.geometry.coordinates;const name=[p.name,p.city,p.state,p.country].filter((x,i,a)=>x&&a.indexOf(x)===i).join(', ');return {lat,lon,name}});
+  suggest.items=items;const s=$('#sugg');s.innerHTML=items.map((it,i)=>`<button type="button" data-i="${i}">${esc(it.name)}</button>`).join('');s.hidden=!items.length}catch{}}
+$('#sugg').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;$('#sugg').hidden=true;setHome(suggest.items[+b.dataset.i])});
+$('#searchForm').addEventListener('submit',async e=>{e.preventDefault();const v=$('#q').value.trim();if(!v)return;
+  if(suggest.items?.length&&!$('#sugg').hidden){$('#sugg').hidden=true;return setHome(suggest.items[0])}
+  await suggest(v);$('#sugg').hidden=true;if(suggest.items?.length)setHome(suggest.items[0]);else toast('No match for that place')});
+$('#locate').addEventListener('click',()=>{if(!navigator.geolocation)return toast('Location is not available here');
+  navigator.geolocation.getCurrentPosition(p=>setHome({lat:p.coords.latitude,lon:p.coords.longitude,name:'My location'}),()=>toast('Location permission was denied'))});
+document.querySelector('.tabs').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(!b)return;
+  document.querySelectorAll('.tabs button').forEach(x=>x.setAttribute('aria-selected',x===b));
+  document.querySelectorAll('.pane').forEach(p=>p.hidden=p.id!=='pane-'+b.dataset.tab);if(b.dataset.tab==='events')renderEvents()});
+document.querySelector('.side').addEventListener('click',async e=>{const t=e.target;
+  const trip=t.closest('.trip');const act=t.dataset.act;
+  if(trip&&act){const s=renderPlan.slots.find(x=>x.key===trip.dataset.key);if(!s)return;
+    if(act==='done'){if(visited[s.p.id])delete visited[s.p.id];else{visited[s.p.id]={date:new Date().toLocaleDateString('en-CA'),note:'',name:s.p.name,ring:s.ri};toast('Nice! Add a note in Memories')}store.set('visited',visited)}
+    if(act==='swap'){const q=data.places.filter(p=>p.ring===s.ri&&!skipped.includes(p.id)&&!renderPlan.slots.some(x=>x.p.id===p.id)).sort((a,b)=>(visited[a.id]?1:0)-(visited[b.id]?1:0)||score(b)-score(a));
+      if(!q.length)return toast('No other places left in this ring');swaps[s.key]=q[0].id;store.set('swaps',swaps)}
+    return renderAll()}
+  if(t.dataset.ring!=null){filter.ring=+t.dataset.ring;filter.cat='';renderPlaces();drawPlaces();return}
+  if(t.dataset.cat!=null){filter.cat=t.dataset.cat;renderPlaces();drawPlaces();return}
+  if(t.dataset.fly){const p=data.places.find(x=>x.id===t.dataset.fly);map.flyTo([p.lat,p.lon],10);L.popup().setLatLng([p.lat,p.lon]).setContent(popupHtml(p)).openOn(map);if(innerWidth<900)$('#map').scrollIntoView({behavior:'smooth'});return}
+  if(t.dataset.skip){const id=t.dataset.skip;skipped=skipped.includes(id)?skipped.filter(x=>x!==id):[...skipped,id];store.set('skipped',skipped);return renderAll()}
+  if(t.id==='copyPlan'){try{await navigator.clipboard.writeText(planText());toast('Plan copied')}catch{toast('Copy was blocked by the browser')}return}
+  if(t.id==='icsPlan'){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([ics()],{type:'text/calendar'}));a.download='trip-plan.ics';a.click();return}
+  if(t.id==='refresh')return load(true);
+  if(t.id==='resetPlan'){swaps={};store.set('swaps',swaps);renderAll();return toast('Swaps cleared')}
+  if(t.id==='clearKey'){tmKey='';store.set('tmkey','');return renderEvents()}});
+document.querySelector('.side').addEventListener('change',e=>{const t=e.target;
+  if(t.dataset.cad!=null){cad[+t.dataset.cad]=+t.value;store.set('cadence',cad);renderAll()}
+  if(t.dataset.note){visited[t.dataset.note].note=t.value;store.set('visited',visited);renderPlan()}});
+document.querySelector('.side').addEventListener('submit',e=>{if(e.target.id==='keyForm'){e.preventDefault();tmKey=$('#tmk').value.trim();store.set('tmkey',tmKey);renderEvents()}});
+
+if(!window.L){setStatus('The map library could not load. Check your internet connection and reload.')}
+else{initMap();renderAll();load()}
+}
+</script>
+</body>
+</html>
