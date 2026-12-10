@@ -346,19 +346,19 @@ async function fillLocs(places){
     if(!town)p.needTown=true}
   return true}
 // Wikidata often stops at the county or state. Look up the nearest town from the coordinates (Photon), only for cards on screen, cached on the device.
-const geoCache=store.get('geo',{});const geoQ=[];let geoBusy=0,geoT;
-function wantTown(p){if(!p.needTown||(p.id in geoCache&&geoCache[p.id]!=='')||geoQ.includes(p))return;geoQ.push(p);pumpGeo()}
+const geoCache=store.get('geo2',{});const geoQ=[],geoFail=new Set();let geoBusy=0,geoT;
+function wantTown(p){if(!p.needTown)return;if(p.id in geoCache){applyGeo(p);return}if(geoFail.has(p.id)||geoQ.includes(p))return;geoQ.push(p);pumpGeo()}
 function applyGeo(p){const g=geoCache[p.id];if(g&&p.needTown){p.loc=`${g}${p.st?', '+p.st:''}`;p.needTown=false}}
-async function pumpGeo(){while(geoBusy<3&&geoQ.length){const p=geoQ.shift();geoBusy++;
+async function pumpGeo(){while(geoBusy<1&&geoQ.length){const p=geoQ.shift();geoBusy++;
   const ll=`lat=${p.lat.toFixed(5)}&lon=${p.lon.toFixed(5)}`;
-  getJSON(`https://photon.komoot.io/reverse?lang=en&limit=1&${ll}`,{},1).then(async j=>{
+  getJSON(`https://photon.komoot.io/reverse?lang=en&limit=1&${ll}`,{},2).then(async j=>{
     const q=j.features?.[0]?.properties||{};let t=q.city||q.town||q.village||q.locality||q.district||'';
     if(!p.st&&q.state)p.st=ST[q.state]||q.state;
     if(!t){ // out in the country: name the closest town instead
-      const k=await getJSON(`https://photon.komoot.io/reverse?lang=en&limit=1&radius=40&osm_tag=place:city&osm_tag=place:town&osm_tag=place:village&${ll}`,{},1).catch(()=>null);
+      const k=await getJSON(`https://photon.komoot.io/reverse?lang=en&limit=1&radius=40&osm_tag=place:city&osm_tag=place:town&osm_tag=place:village&${ll}`,{},2).catch(()=>null);if(!k)throw new Error('busy');
       const n=k?.features?.[0]?.properties?.name;t=n?'near '+n:null}
     geoCache[p.id]=t;
-  }).catch(()=>{}).finally(()=>{geoBusy--;clearTimeout(geoT);geoT=setTimeout(()=>{store.set('geo',geoCache);if(data){data.places.forEach(applyGeo);mylist.forEach(x=>{const d=data.places.find(q=>q.id===x.id);if(d&&d.loc)x.loc=d.loc});saveList();renderAll()}},700);pumpGeo()})}}
+  }).catch(()=>geoFail.add(p.id)).finally(async()=>{await sleep(350);geoBusy--;if(!geoT)geoT=setTimeout(()=>{geoT=0;store.set('geo2',geoCache);if(data){data.places.forEach(applyGeo);mylist.forEach(x=>{const d=data.places.find(q=>q.id===x.id);if(d&&d.loc)x.loc=d.loc});saveList();renderAll()}},2000);pumpGeo()})}}
 // ---- 5. photos: when Wikidata has no image, use the lead photo from the Wikipedia article
 async function fillImgs(places){const todo=places.filter(p=>!p.img&&p.wiki&&!p.imgTried);if(!todo.length)return false;
   const title=p=>decodeURIComponent(p.wiki.split('/wiki/')[1]||'').replace(/_/g,' ');let got=0;
