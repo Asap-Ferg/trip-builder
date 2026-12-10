@@ -114,6 +114,13 @@ a.btn{display:inline-flex;align-items:center;justify-content:center;text-decorat
 .when b{display:block;font-size:24px;font-weight:800}
 .when span{font-size:12px;color:var(--mute)}
 .card h3{font-size:16px;line-height:1.2}
+.loc{margin-top:3px;font-size:13px;line-height:1.3;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tag.tpick{--c:#b8860b}
+.pop{width:236px}.pop img,.pop .ph{display:block;width:100%;height:120px;object-fit:cover;border-radius:10px;margin-bottom:8px;background:color-mix(in srgb,var(--c) 25%,#eef1f0)}
+.pop h3{font:700 18px/1.2 Archivo,Inter,sans-serif;margin:0}.pop h3 a{color:inherit;text-decoration:underline;text-decoration-thickness:1.5px;text-underline-offset:3px}
+.pop .loc{color:#5b6b76;white-space:normal}.pop .meta{margin-top:4px;font-size:13px;color:#13232f}.pop .prow{display:flex;gap:6px;margin-top:10px}
+.pop .prow>*{flex:1;height:36px;display:inline-flex;align-items:center;justify-content:center;border-radius:8px;font:600 13px Inter,sans-serif;text-decoration:none;cursor:pointer}
+.pop .pbtn{margin:0}.pop .pgo{border:1px solid #d5dcd9;color:#13232f!important;background:#fff}
 .tags{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 0}
 .tag{font:600 12px/1 Inter,sans-serif;padding:5px 8px;border-radius:20px;background:color-mix(in srgb,var(--c) 20%,transparent);white-space:nowrap}
 .tag.plain{background:var(--panel)}
@@ -309,6 +316,26 @@ function sparql(h,degLat,classes,minSl,limit){
 } ORDER BY DESC(?sl) LIMIT ${limit}`}
 async function wd(q){const j=await getJSON('https://query.wikidata.org/sparql?format=json&query='+encodeURIComponent(q),{headers:{Accept:'application/sparql-results+json'}});return j.results.bindings}
 
+const ST={Alabama:'AL',Alaska:'AK',Arizona:'AZ',Arkansas:'AR',California:'CA',Colorado:'CO',Connecticut:'CT',Delaware:'DE',Florida:'FL',Georgia:'GA',Hawaii:'HI',Idaho:'ID',Illinois:'IL',Indiana:'IN',Iowa:'IA',Kansas:'KS',Kentucky:'KY',Louisiana:'LA',Maine:'ME',Maryland:'MD',Massachusetts:'MA',Michigan:'MI',Minnesota:'MN',Mississippi:'MS',Missouri:'MO',Montana:'MT',Nebraska:'NE',Nevada:'NV','New Hampshire':'NH','New Jersey':'NJ','New Mexico':'NM','New York':'NY','North Carolina':'NC','North Dakota':'ND',Ohio:'OH',Oklahoma:'OK',Oregon:'OR',Pennsylvania:'PA','Rhode Island':'RI','South Carolina':'SC','South Dakota':'SD',Tennessee:'TN',Texas:'TX',Utah:'UT',Vermont:'VT',Virginia:'VA',Washington:'WA','West Virginia':'WV',Wisconsin:'WI',Wyoming:'WY'};
+// City/county and state for each place, from Wikidata "located in" (P131). Fills p.loc like "Park City, UT".
+async function fillLocs(places){
+  const todo=places.filter(p=>p.loc==null);const out=new Map();const chunks=[];
+  for(let i=0;i<todo.length;i+=150)chunks.push(todo.slice(i,i+150));
+  const run=async c=>{const q=`SELECT ?item (GROUP_CONCAT(DISTINCT ?lL;separator="|") AS ?locs) (GROUP_CONCAT(DISTINCT ?sL;separator="|") AS ?sts) WHERE {
+ VALUES ?item { ${c.map(p=>'wd:'+p.id).join(' ')} }
+ OPTIONAL { ?item wdt:P131 ?l . FILTER NOT EXISTS { ?l wdt:P31 wd:Q35657 } ?l rdfs:label ?lL . FILTER(LANG(?lL)="en") }
+ OPTIONAL { ?item wdt:P131* ?s . ?s wdt:P31 wd:Q35657; rdfs:label ?sL . FILTER(LANG(?sL)="en") }
+} GROUP BY ?item`;
+    try{for(const b of await wd(q))out.set(b.item.value.split('/').pop(),{locs:(b.locs?.value||'').split('|').filter(Boolean),sts:(b.sts?.value||'').split('|').filter(Boolean)})}catch{}};
+  for(let i=0;i<chunks.length;i+=3)await Promise.all(chunks.slice(i,i+3).map(run));
+  for(const p of todo){const r=out.get(p.id);if(!r){continue}
+    const sts=r.sts.map(x=>ST[x]||x);
+    const town=r.locs.find(x=>!/County|Census|Area|Forest|Reservation|National Park|Wilderness|Recreation/.test(x))||r.locs.find(x=>/County/.test(x))||'';
+    p.loc=town&&sts.length<=1?`${town}${sts[0]?', '+sts[0]:''}`:sts.slice(0,3).join(' · ')}
+  return out.size>0}
+const locLine=p=>p.loc?`<div class="loc">${esc(p.loc)}</div>`:'';
+function km(a,b,c,d){const t=x=>x*Math.PI/180;const h=Math.sin(t(c-a)/2)**2+Math.cos(t(a))*Math.cos(t(c))*Math.sin(t(d-b)/2)**2;return 12742*Math.asin(Math.sqrt(h))}
+const driveEst=p=>p.min!=null?p.min:km(home.lat,home.lon,p.lat,p.lon)*1.3/80*60;
 async function fetchPlaces(h){
   const big=['Q46169','Q893775','Q612741','Q570116','Q33506','Q130003','Q177380','Q34038','Q43501','Q194195','Q167346','Q74047','Q35509','Q150784'];
   const near=[...big,'Q22698','Q131734','Q156362','Q15243209'];
@@ -387,11 +414,13 @@ function mapPlaces(){if(!data)return[];
 function drawPlaces(){placeLayer.clearLayers();
   for(const p of mapPlaces()){const saved=isSaved(p.id);
     L.circleMarker([p.lat,p.lon],{radius:saved?9:6,color:saved?'#13232f':'#fff',weight:saved?3:2,fillColor:RINGS[p.ring].color,fillOpacity:1})
-      .bindPopup(()=>popupHtml(p)).addTo(placeLayer)}
+      .bindPopup(()=>popupHtml(p),{minWidth:236,maxWidth:260}).addTo(placeLayer)}
   renderChips()}
-function popupHtml(p){return `<b>${esc(p.name)}</b><br>${esc(p.cat)} · ${RINGS[p.ring].name}${p.min!=null?' · '+fmtMin(p.min)+' drive':''}<br>
-  <a href="${dirUrl(p)}" target="_blank" rel="noopener">Directions</a>${p.wiki?` · <a href="${esc(p.wiki)}" target="_blank" rel="noopener">About</a>`:''}<br>
-  <button class="pbtn" data-add="${esc(p.id)}">${isSaved(p.id)?'Saved ✓':'Add to my list'}</button>`}
+function popupHtml(p){const r=RINGS[p.ring];
+  return `<div class="pop" style="--c:${r.color}">${p.img?`<img src="${esc(p.img)}" alt="" onerror="this.remove()">`:''}
+  <h3>${p.wiki?`<a href="${esc(p.wiki)}" target="_blank" rel="noopener">${esc(p.name)}</a>`:esc(p.name)}</h3>${locLine(p)}
+  <div class="meta">${esc(p.cat)} · ${r.name}${p.min!=null?' · '+fmtMin(p.min)+' drive':''}</div>
+  <div class="prow"><button class="pbtn" data-add="${esc(p.id)}">${isSaved(p.id)?'Saved ✓':'Add to my list'}</button><a class="pgo" href="${dirUrl(p)}" target="_blank" rel="noopener">Directions</a></div></div>`}
 const thumb=(img,label,color)=>img?`<img class="thumb" loading="lazy" src="${esc(img)}" alt="" data-l="${esc((label||'?')[0])}" style="--c:${color}">`:`<div class="thumb" style="--c:${color}">${esc((label||'?')[0])}</div>`;
 const mon=d=>d.toLocaleString('en-US',{month:'short'});
 function dateBox(a,b){ // a,b: Date; b optional end
@@ -400,7 +429,7 @@ function dateBox(a,b){ // a,b: Date; b optional end
   return `<div class="date"><b style="font-size:14px">${mon(a)} ${a.getDate()}–</b><span>${mon(b)} ${b.getDate()}</span></div>`}
 const dirUrl=p=>`https://www.google.com/maps/dir/?api=1&origin=${home.lat},${home.lon}&destination=${p.lat},${p.lon}`;
 const searchUrl=q=>`https://www.google.com/search?q=${encodeURIComponent(q)}`;
-function flyTo(p){map.flyTo([p.lat,p.lon],10,{duration:.8});setSheet('peek');setTimeout(()=>L.popup({offset:[0,-4]}).setLatLng([p.lat,p.lon]).setContent(popupHtml(p)).openOn(map),850)}
+function flyTo(p){map.flyTo([p.lat,p.lon],10,{duration:.8});setSheet('peek');setTimeout(()=>L.popup({offset:[0,-4],minWidth:236,maxWidth:260}).setLatLng([p.lat,p.lon]).setContent(popupHtml(p)).openOn(map),850)}
 
 // ---------- chips over the map ----------
 function renderChips(){
@@ -451,7 +480,7 @@ function renderNext(){const el=$('#nextUp');if(!data){el.innerHTML='';return}
    <button type="button" data-browse="${n.i}">${c?`${c} saved`:'Browse'}</button>`}
 function listCard(x){const p=(data&&data.places.find(q=>q.id===x.id))||x;const r=RINGS[p.ring]||RINGS[x.ring];
   return `<article class="card" style="--c:${r.color}">${thumb(p.img,p.name,r.color)}
-   <div><h3>${p.wiki?`<a href="${esc(p.wiki)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">${esc(p.name)}</a>`:esc(p.name)}</h3>
+   <div><h3>${p.wiki?`<a href="${esc(p.wiki)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">${esc(p.name)}</a>`:esc(p.name)}</h3>${locLine(p.loc?p:x)}
    <div class="tags"><span class="tag">${r.name}</span><span class="tag plain">${esc(p.cat)}</span>${p.min!=null?`<span class="tag plain">${fmtMin(p.min)}</span>`:''}${inSeason(p)?'<span class="tag" style="--c:#22998b">In season</span>':''}</div></div>
    <div class="acts"><button class="btn sm" data-done="${esc(x.id)}">Done</button><a href="${dirUrl(p)}" target="_blank" rel="noopener">Go</a><button class="btn sm" data-fly="${esc(x.id)}">Map</button><button class="btn sm" data-add="${esc(x.id)}">Remove</button></div></article>`}
 function renderPlan(){const el=$('#pane-plan');
@@ -465,21 +494,30 @@ function renderPlan(){const el=$('#pane-plan');
   el.innerHTML=html;renderNext()}
 function toggleSave(id){
   if(isSaved(id)){mylist=mylist.filter(x=>x.id!==id);toast('Removed from your list')}
-  else{const p=data?.places.find(q=>q.id===id);if(!p)return;mylist.push({id:p.id,name:p.name,cat:p.cat,lat:p.lat,lon:p.lon,img:p.img||'',wiki:p.wiki||'',ring:p.ring,min:p.min,added:todayKey()});toast(`Added to your list · ${RINGS[p.ring].name}`)}
+  else{const p=data?.places.find(q=>q.id===id);if(!p)return;mylist.push({id:p.id,name:p.name,cat:p.cat,lat:p.lat,lon:p.lon,img:p.img||'',wiki:p.wiki||'',loc:p.loc||'',ring:p.ring,min:p.min,added:todayKey()});toast(`Added to your list · ${RINGS[p.ring].name}`)}
   saveList();renderAll();
   const pop=document.querySelector(`.leaflet-popup .pbtn[data-add="${CSS.escape(id)}"]`);if(pop)pop.textContent=isSaved(id)?'Saved ✓':'Add to my list'}
 function browseRing(i){show.rings=RINGS.map((_,k)=>k===i);saveShow();syncRingLayers();drawPlaces();renderPlaces();fitRings();openTab('places')}
 
 // ---------- other panes ----------
-function listPlaces(){if(!data)return[];return data.places.filter(p=>passes(p)).sort((a,b)=>score(b)-score(a))}
-function renderPlaces(){const el=$('#pane-places');if(!data){el.innerHTML='<p class="empty">Loading places…</p>';return}
-  const list=listPlaces();const on=RINGS.filter((_,i)=>show.rings[i]).map(r=>r.name.replace('Ring ',''));
-  el.innerHTML=`<p class="lead">${list.length} places · ${on.length===4?'all rings':on.length?'ring '+on.join(', '):'no rings selected'}${show.season?' · in season':''} · ${show.hidden.length?show.hidden.length+' types off':'all types'}. Filter with the buttons over the map.</p>
-  ${list.slice(0,120).map(p=>{const saved=isSaved(p.id),hid=skipped.includes(p.id);return `<div class="card" style="--c:${RINGS[p.ring].color}${hid?';opacity:.55':''}">${thumb(p.img,p.name,RINGS[p.ring].color)}<div><h3>${p.wiki?`<a href="${esc(p.wiki)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">${esc(p.name)}</a>`:esc(p.name)}</h3>
-   <div class="tags"><span class="tag">${RINGS[p.ring].name}</span><span class="tag plain">${esc(p.cat)}</span>${p.min!=null?`<span class="tag plain">${fmtMin(p.min)}</span>`:''}${inSeason(p)?'<span class="tag" style="--c:#22998b">In season</span>':''}${visited[p.id]?'<span class="tag plain">Visited</span>':''}</div></div>
+// Places: grouped by ring (closest ring first). In each ring the 3 best-known places come first, then the rest closest to farthest.
+function listPlaces(){if(!data)return[];const out=[];
+  RINGS.forEach((_,ri)=>{const inRing=data.places.filter(p=>p.ring===ri&&passes(p));
+    const top=[...inRing].sort((a,b)=>score(b)-score(a)).slice(0,3);top.forEach(p=>p._top=true);
+    const rest=inRing.filter(p=>!top.includes(p)).sort((a,b)=>driveEst(a)-driveEst(b));rest.forEach(p=>p._top=false);
+    out.push(...top,...rest)});
+  return out}
+function placeCard(p){const saved=isSaved(p.id),hid=skipped.includes(p.id),r=RINGS[p.ring];
+  return `<div class="card" style="--c:${r.color}${hid?';opacity:.55':''}">${thumb(p.img,p.name,r.color)}<div><h3>${p.wiki?`<a href="${esc(p.wiki)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">${esc(p.name)}</a>`:esc(p.name)}</h3>${locLine(p)}
+   <div class="tags">${p._top?'<span class="tag tpick">★ Top pick</span>':''}<span class="tag">${r.name}</span><span class="tag plain">${esc(p.cat)}</span>${p.min!=null?`<span class="tag plain">${fmtMin(p.min)}</span>`:''}${inSeason(p)?'<span class="tag" style="--c:#22998b">In season</span>':''}${visited[p.id]?'<span class="tag plain">Visited</span>':''}</div></div>
    <div class="acts"><button class="btn sm${saved?' on':''}" data-add="${esc(p.id)}">${saved?'Saved ✓':'Add'}</button><button class="btn sm" data-fly="${esc(p.id)}">Map</button><a href="${dirUrl(p)}" target="_blank" rel="noopener">Go</a>
-   <button class="btn sm" data-skip="${esc(p.id)}">${hid?'Unhide':'Hide'}</button></div></div>`}).join('')||'<p class="empty">Nothing matches these filters. Turn a ring, a type or "In season" back on.</p>'}
-  ${list.length>120?`<p class="empty">Showing the top 120 of ${list.length}.</p>`:''}`}
+   <button class="btn sm" data-skip="${esc(p.id)}">${hid?'Unhide':'Hide'}</button></div></div>`}
+function renderPlaces(){const el=$('#pane-places');if(!data){el.innerHTML='<p class="empty">Loading places…</p>';return}
+  const list=listPlaces();const on=RINGS.filter((_,i)=>show.rings[i]).map(r=>r.name.replace('Ring ',''));const CAP=40;
+  const groups=RINGS.map((r,i)=>{const g=list.filter(p=>p.ring===i);if(!g.length)return'';
+    return `<h2 class="ringhead" style="--c:${r.color}"><i></i>${r.name} · ${r.label} · ${g.length} places</h2>${g.slice(0,CAP).map(placeCard).join('')}${g.length>CAP?`<p class="empty">Showing ${CAP} of ${g.length}. Use the type filter to narrow it down.</p>`:''}`}).join('');
+  el.innerHTML=`<p class="lead">${list.length} places · ${on.length===4?'all rings':on.length?'ring '+on.join(', '):'no rings selected'}${show.season?' · in season':''} · ${show.hidden.length?show.hidden.length+' types off':'all types'}. Top picks first in each ring, then closest to farthest.</p>
+  ${groups||'<p class="empty">Nothing matches these filters. Turn a ring, a type or "In season" back on.</p>'}`}
 function renderRings(){const el=$('#pane-rings');
   el.innerHTML=`<p class="lead">Each ring is how far you can drive in that time on real roads. Pick how often you want to explore each one, and My list will nudge you when a ring is due.</p><div class="ringset">
   ${RINGS.map((r,i)=>{const n=data?data.places.filter(p=>p.ring===i).length:0,v=data?data.places.filter(p=>p.ring===i&&visited[p.id]).length:0;
@@ -539,7 +577,8 @@ async function load(force){
   data=null;$('#homeName').textContent=home.name.replace(/, United States( of America)?$/,'');renderAll();resetMap();
   const key='data2:'+h.lat.toFixed(3)+','+h.lon.toFixed(3);
   const cached=!force&&store.get(key,null);
-  if(cached&&Date.now()-cached.t<30*864e5){data=cached;setStatus(`${data.places.length} places across your four rings`);drawRings();renderAll();return}
+  if(cached&&Date.now()-cached.t<30*864e5){data=cached;setStatus(`${data.places.length} places across your four rings`);drawRings();renderAll();
+    if(data.places.some(p=>p.loc==null))fillLocs(data.places).then(ok=>{if(ok&&my===loadId){store.set(key,data);renderAll()}});return}
   try{
     const msg=`Drawing your rings from ${h.name.replace(/, United States.*$/,'')}…`;
     setStatus(msg,4);
@@ -552,7 +591,9 @@ async function load(force){
     let places=assignRings(await placesP,polys);
     if(my!==loadId)return;
     setStatus('Checking drive times to top picks…',88);
+    const locP=fillLocs(places).catch(()=>{});
     try{places=await routeShortlist(h,places)}catch{}
+    await locP;
     if(my!==loadId)return;
     data={polys,places,t:Date.now()};store.set(key,data);
     setStatus(`${places.length} places across your four rings`);renderAll();
