@@ -278,9 +278,10 @@ async function fetchPlaces(h,polys){
   for(const p of seen.values()){const ri=polys.findIndex(poly=>inPoly(p.lat,p.lon,poly));if(ri<0)continue;p.ring=ri;out.push(p)}
   return out}
 
-function season(){const m=new Date().getMonth();return m>=10||m<=2?'winter':m>=5&&m<=8?'summer':''}
+function season(d){const m=(d||new Date()).getMonth();return m>=10||m<=2?'winter':m>=5&&m<=8?'summer':''}
 function score(p){const s=season();let w=Math.log(p.sl+2)*(CATW[p.cat]||1);if(s&&SEASON[s].includes(p.cat))w*=1.25;return w}
-const inSeason=p=>{const s=season();return s&&SEASON[s].includes(p.cat)};
+const inSeason=(p,d)=>{const s=season(d);return s&&SEASON[s].includes(p.cat)};
+const offSeason=(p,d)=>{const m=d.getMonth();return p.cat==='Ski area'&&m>=4&&m<=9};
 
 async function routeShortlist(h,places){
   const pick=[];RINGS.forEach((_,ri)=>{pick.push(...places.filter(p=>p.ring===ri).sort((a,b)=>score(b)-score(a)).slice(0,30))});
@@ -384,7 +385,7 @@ function buildPlan(weeks=26){
       days[day]=1;
       const key=`${dkey(sat)}-${ri}`;
       let p=swaps[key]&&data.places.find(x=>x.id===swaps[key]);
-      if(!p){const q=queues[ri];p=q.find(x=>!used.has(x.id)&&x.cat!==lastCat[ri])||q.find(x=>!used.has(x.id))}
+      if(!p){const q=queues[ri].filter(x=>!used.has(x.id)&&!offSeason(x,sat));p=q.find(x=>x.cat!==lastCat[ri])||q[0]}
       if(!p)continue;used.add(p.id);lastCat[ri]=p.cat;
       const date=new Date(sat);if(day==='sun')date.setDate(date.getDate()+1);
       slots.push({key,ri,p,date,day})}}
@@ -406,7 +407,7 @@ function renderPlan(){const el=$('#pane-plan');
     html+=`<article class="trip${v?' done':''}" style="--c:${r.color}" data-key="${esc(s.key)}">
       <div class="when"><b>${s.date.getDate()}</b><span>${dayLabel(s)}</span></div>
       <div><h3 data-flyslot="${esc(s.key)}">${esc(s.p.name)}</h3>
-      <div class="tags"><span class="tag">${r.name}</span><span class="tag plain">${esc(s.p.cat)}</span>${s.p.min!=null?`<span class="tag plain">${fmtMin(s.p.min)}</span>`:''}${s.ri===3?'<span class="tag plain">Overnight</span>':''}${inSeason(s.p)?'<span class="tag" style="--c:#22998b">In season</span>':''}</div>
+      <div class="tags"><span class="tag">${r.name}</span><span class="tag plain">${esc(s.p.cat)}</span>${s.p.min!=null?`<span class="tag plain">${fmtMin(s.p.min)}</span>`:''}${s.ri===3?'<span class="tag plain">Overnight</span>':''}${inSeason(s.p,s.date)?'<span class="tag" style="--c:#22998b">In season</span>':''}</div>
       <div class="acts"><button class="btn sm" data-act="done">${v?'Undo':'Done'}</button><button class="btn sm" data-act="swap">Swap</button>
       <a href="${dirUrl(s.p)}" target="_blank" rel="noopener">Go</a><a href="${eventsUrl(s.p,s.date)}" target="_blank" rel="noopener">Events</a></div>
       ${v&&v.note?`<div class="memo">${esc(v.note)}</div>`:''}</div></article>`}
