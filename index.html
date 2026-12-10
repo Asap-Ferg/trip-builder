@@ -125,7 +125,7 @@ button{cursor:pointer}
 /* types picker */
 .modal{position:fixed;inset:0;z-index:900;background:#0007;display:flex;align-items:flex-end;justify-content:center}
 .modal[hidden]{display:none}
-.modal .card{width:min(560px,100%);max-height:80dvh;overflow:auto;background:var(--bg);border-radius:20px 20px 0 0;padding:18px 16px calc(18px + var(--sb))}
+.modal .mcard{width:min(560px,100%);max-height:80dvh;overflow:auto;background:var(--bg);border-radius:20px 20px 0 0;padding:18px 16px calc(18px + var(--sb))}
 .modal h2{font-size:20px;margin-bottom:4px}
 .typegrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin:14px 0}
 .type{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:46px;padding:0 12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);font-size:15px;font-weight:600;text-align:left}
@@ -144,7 +144,7 @@ button{cursor:pointer}
   .handle{display:none}.status{padding-top:14px}
   .top{right:420px}.top .homepill,.top .search{max-width:520px}
   .leaflet-bottom{bottom:0}.leaflet-control-zoom{display:block}#map{right:420px}
-  .modal{align-items:center}.modal .card{border-radius:20px}
+  .modal{align-items:center}.modal .mcard{border-radius:20px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -182,7 +182,7 @@ button{cursor:pointer}
   <div class="pane" id="pane-memories" hidden></div>
 </section>
 <div class="modal" id="typesModal" hidden role="dialog" aria-modal="true" aria-labelledby="typesTitle">
-  <div class="card">
+  <div class="mcard">
     <h2 id="typesTitle">Place types</h2>
     <p class="lead">Tap to turn a type on or off. This filters the map and the Places list.</p>
     <div class="typegrid" id="typeGrid"></div>
@@ -489,7 +489,7 @@ function resetMap(){ringLayers.forEach(l=>l.remove());ringLayers=[];placeLayer.c
   map.setView([home.lat,home.lon],7)}
 async function load(force){
   const my=++loadId;const h={...home};
-  data=null;$('#homeName').textContent=home.name;renderAll();resetMap();
+  data=null;$('#homeName').textContent=home.name.replace(/, United States( of America)?$/,'');renderAll();resetMap();
   const key='data2:'+h.lat.toFixed(3)+','+h.lon.toFixed(3);
   const cached=!force&&store.get(key,null);
   if(cached&&Date.now()-cached.t<30*864e5){data=cached;setStatus(`${data.places.length} places across your four rings`);drawRings();renderAll();return}
