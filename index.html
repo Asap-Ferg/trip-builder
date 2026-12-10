@@ -85,6 +85,14 @@ a.btn{display:inline-flex;align-items:center;justify-content:center;text-decorat
 .nudge i{width:12px;height:12px;border-radius:50%;background:var(--c)}
 .nudge b{display:block;font-size:15px}.nudge span{font-size:13px;color:var(--mute)}
 .nudge.due{box-shadow:inset 3px 0 0 var(--c)}
+.rtile{border-radius:12px;background:var(--panel);box-shadow:inset 3px 0 0 var(--c)}.rtile .nudge{background:none;box-shadow:none}
+.rtile [data-ring]{cursor:pointer}.chev{font-style:normal;font-weight:700;color:var(--ink)}
+.rlist{padding:0 12px 6px}.rlist .btn,.rlist .acts a,.rlist .tag.plain{background:var(--bg)}.rlist .card:first-child{border-top-color:color-mix(in srgb,var(--c) 30%,var(--line))}
+.dayof{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}
+.dayof b{width:100%;font-size:13px;color:var(--mute);font-weight:600}
+.nearby{border:1px dashed color-mix(in srgb,var(--c,#888) 60%,var(--line));background:none;border-radius:16px;padding:5px 10px;font:600 13px Inter,sans-serif;color:inherit;cursor:pointer;text-align:left}
+.nearby small{font-weight:500;color:var(--mute)}
+.pop .dayof b{color:#5b6b76}.pop .nearby{color:#13232f}.pop .nearby small{color:#5b6b76}
 .ringhead{margin:18px 0 4px;font-size:13px;font-weight:600;color:var(--mute);display:flex;align-items:center;gap:8px}.ringhead i{width:10px;height:10px;border-radius:50%;background:var(--c)}
 .btn.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .evchips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
@@ -328,12 +336,40 @@ async function fillLocs(places){
 } GROUP BY ?item`;
     try{for(const b of await wd(q))out.set(b.item.value.split('/').pop(),{locs:(b.locs?.value||'').split('|').filter(Boolean),sts:(b.sts?.value||'').split('|').filter(Boolean)})}catch{}};
   for(let i=0;i<chunks.length;i+=3)await Promise.all(chunks.slice(i,i+3).map(run));
-  for(const p of todo){const r=out.get(p.id);if(!r){continue}
-    const sts=r.sts.map(x=>ST[x]||x);
-    const town=r.locs.find(x=>!/County|Census|Area|Forest|Reservation|National Park|Wilderness|Recreation/.test(x))||r.locs.find(x=>/County/.test(x))||'';
-    p.loc=town&&sts.length<=1?`${town}${sts[0]?', '+sts[0]:''}`:sts.slice(0,3).join(' · ')}
-  return out.size>0}
-const locLine=p=>p.loc?`<div class="loc">${esc(p.loc)}</div>`:'';
+  if(!out.size)return false;
+  for(const p of todo){const r=out.get(p.id)||{locs:[],sts:[]};
+    const sts=r.sts.map(x=>ST[x]||x);p.st=sts[0]||'';
+    const town=r.locs.find(x=>!/County|Census|Area|Forest|Reservation|National Park|Wilderness|Recreation/.test(x))||'';
+    const county=r.locs.find(x=>/County/.test(x))||'';
+    if(sts.length>1&&!town){p.loc=sts.slice(0,3).join(' · ');continue}
+    p.loc=town?`${town}${p.st?', '+p.st:''}`:county?`${county}${p.st?', '+p.st:''}`:p.st;
+    if(!town)p.needTown=true}
+  return true}
+// Wikidata often stops at the county or state. Look up the nearest town from the coordinates (Photon), only for cards on screen, cached on the device.
+const geoCache=store.get('geo',{});const geoQ=[];let geoBusy=0,geoT;
+function wantTown(p){if(!p.needTown||p.id in geoCache||geoQ.includes(p))return;geoQ.push(p);pumpGeo()}
+function applyGeo(p){const g=geoCache[p.id];if(g&&p.needTown){p.loc=`${g}${p.st?', '+p.st:''}`;p.needTown=false}}
+async function pumpGeo(){while(geoBusy<3&&geoQ.length){const p=geoQ.shift();geoBusy++;
+  getJSON(`https://photon.komoot.io/reverse?lang=en&limit=1&lat=${p.lat.toFixed(5)}&lon=${p.lon.toFixed(5)}`,{},1).then(j=>{
+    const q=j.features?.[0]?.properties||{};const t=q.city||q.town||q.village||q.locality||q.district||'';
+    geoCache[p.id]=t;if(!p.st&&q.state)p.st=ST[q.state]||q.state;
+  }).catch(()=>{}).finally(()=>{geoBusy--;clearTimeout(geoT);geoT=setTimeout(()=>{store.set('geo',geoCache);if(data){data.places.forEach(applyGeo);mylist.forEach(x=>{const d=data.places.find(q=>q.id===x.id);if(d&&d.loc)x.loc=d.loc});saveList();renderAll()}},700);pumpGeo()})}}
+// ---- 5. photos: when Wikidata has no image, use the lead photo from the Wikipedia article
+async function fillImgs(places){const todo=places.filter(p=>!p.img&&p.wiki&&!p.imgTried);if(!todo.length)return false;
+  const title=p=>decodeURIComponent(p.wiki.split('/wiki/')[1]||'').replace(/_/g,' ');let got=0;
+  for(let i=0;i<todo.length;i+=50){const c=todo.slice(i,i+50);
+    try{const j=await getJSON('https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&prop=pageimages&piprop=thumbnail&pithumbsize=240&redirects=1&titles='+encodeURIComponent(c.map(title).join('|')),{},1);
+      const map={};(j.query?.normalized||[]).forEach(n=>map[n.to]=n.from);(j.query?.redirects||[]).forEach(n=>map[n.to]=map[n.from]||n.from);
+      const byTitle={};Object.values(j.query?.pages||{}).forEach(pg=>{if(pg.thumbnail?.source){byTitle[pg.title]=pg.thumbnail.source;if(map[pg.title])byTitle[map[pg.title]]=pg.thumbnail.source}});
+      c.forEach(p=>{p.imgTried=true;const im=byTitle[title(p)];if(im){p.img=im;got++}})}catch{}}
+  return got>0}
+// ---- 9. Make a day of it: other good places about 20 minutes from a place
+function nearby(p,n=3){if(!data)return[];
+  return data.places.filter(q=>q.id!==p.id&&!skipped.includes(q.id)&&km(p.lat,p.lon,q.lat,q.lon)<=22)
+    .map(q=>({q,m:Math.max(5,Math.round(km(p.lat,p.lon,q.lat,q.lon)*1.3/70*60))})).sort((a,b)=>score(b.q)-score(a.q)).slice(0,n)}
+function dayOf(p){const near=nearby(p);if(!near.length)return'';
+  return `<div class="dayof"><b>Make a day of it</b>${near.map(({q,m})=>`<button type="button" class="nearby" data-near="${esc(q.id)}">${esc(q.name)} <small>${m} min away</small></button>`).join('')}</div>`}
+const locLine=p=>{if(p.needTown)wantTown(p);return p.loc?`<div class="loc">${esc(p.loc)}</div>`:''};
 function km(a,b,c,d){const t=x=>x*Math.PI/180;const h=Math.sin(t(c-a)/2)**2+Math.cos(t(a))*Math.cos(t(c))*Math.sin(t(d-b)/2)**2;return 12742*Math.asin(Math.sqrt(h))}
 const driveEst=p=>p.min!=null?p.min:km(home.lat,home.lon,p.lat,p.lon)*1.3/80*60;
 async function fetchPlaces(h){
@@ -380,7 +416,7 @@ const todayKey=()=>new Date().toLocaleDateString('en-CA');
 // ---------- map ----------
 let map,ringLayers=[],placeLayer,homeMarker;
 function initMap(){
-  map=L.map('map',{zoomControl:false,attributionControl:true}).setView([home.lat,home.lon],6);
+  map=L.map('map',{zoomControl:false,attributionControl:true,zoomSnap:0.25,zoomDelta:0.5}).setView([home.lat,home.lon],6);
   const attr=' · routing <a href="https://project-osrm.org/">OSRM</a> · places <a href="https://www.wikidata.org/">Wikidata</a>';
   const esri=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',{maxZoom:18,
     attribution:'Tiles &copy; Esri, HERE, Garmin, USGS, OpenStreetMap contributors'+attr}).addTo(map);
@@ -392,7 +428,7 @@ function initMap(){
 }
 const wide=()=>innerWidth>=900;
 function fitPad(){const top=$('.top').getBoundingClientRect().bottom+8;
-  return wide()?{paddingTopLeft:[20,top],paddingBottomRight:[20,20]}:{paddingTopLeft:[12,top],paddingBottomRight:[12,$('#sheet').getBoundingClientRect().height+8]}}
+  return wide()?{paddingTopLeft:[20,top],paddingBottomRight:[20,20]}:{paddingTopLeft:[6,top],paddingBottomRight:[6,snapHeights().peek+4]}}
 function drawRings(fit=true){ringLayers.forEach(l=>l.remove());ringLayers=[];
   RINGS.forEach((r,i)=>{const outer=data.polys[i],inner=i?data.polys[i-1]:null;
     ringLayers[i]=L.polygon(inner?[outer,inner]:[outer],{color:r.color,weight:2,fillColor:r.color,fillOpacity:.17,interactive:false});
@@ -404,12 +440,13 @@ function fitRings(){if(!data)return;let i=-1;show.rings.forEach((on,k)=>{if(on)i
   if(i<0)return map.flyTo([home.lat,home.lon],9,{duration:.6});map.flyToBounds(L.polygon(data.polys[i]).getBounds(),{...fitPad(),duration:.6})}
 function syncRingLayers(){ringLayers.forEach((l,i)=>{if(show.rings[i]&&!map.hasLayer(l))l.addTo(map);if(!show.rings[i]&&map.hasLayer(l))l.remove()})}
 // The map starts calm: your saved places plus the top 3 per ring. "All places" shows everything that passes the filters.
+function topPicks(ri){return data.places.filter(p=>p.ring===ri&&passes(p)&&!skipped.includes(p.id)).sort((a,b)=>score(b)-score(a)).slice(0,3)}
 function mapPlaces(){if(!data)return[];
   const pool=data.places.filter(p=>passes(p)&&!skipped.includes(p.id));
   const pick=new Map();
-  mylist.forEach(x=>{const p=data.places.find(q=>q.id===x.id)||x;if(p.ring>=0&&show.rings[p.ring])pick.set(p.id,p)});
   if(show.all)pool.sort((a,b)=>score(b)-score(a)).slice(0,300).forEach(p=>pick.set(p.id,p));
-  else RINGS.forEach((_,ri)=>pool.filter(p=>p.ring===ri).sort((a,b)=>score(b)-score(a)).slice(0,3).forEach(p=>pick.set(p.id,p)));
+  else RINGS.forEach((_,ri)=>topPicks(ri).forEach(p=>pick.set(p.id,p)));
+  mylist.forEach(x=>{const p=data.places.find(q=>q.id===x.id)||x;if(p.ring>=0&&show.rings[p.ring])pick.set(p.id,p)});
   return [...pick.values()]}
 function drawPlaces(){placeLayer.clearLayers();
   for(const p of mapPlaces()){const saved=isSaved(p.id);
@@ -419,7 +456,7 @@ function drawPlaces(){placeLayer.clearLayers();
 function popupHtml(p){const r=RINGS[p.ring];
   return `<div class="pop" style="--c:${r.color}">${p.img?`<img src="${esc(p.img)}" alt="" onerror="this.remove()">`:''}
   <h3>${p.wiki?`<a href="${esc(p.wiki)}" target="_blank" rel="noopener">${esc(p.name)}</a>`:esc(p.name)}</h3>${locLine(p)}
-  <div class="meta">${esc(p.cat)} · ${r.name}${p.min!=null?' · '+fmtMin(p.min)+' drive':''}</div>
+  <div class="meta">${topPicks(p.ring).includes(p)?'★ Top pick · ':''}${esc(p.cat)} · ${r.name}${p.min!=null?' · '+fmtMin(p.min)+' drive':''}</div>${dayOf(p)}
   <div class="prow"><button class="pbtn" data-add="${esc(p.id)}">${isSaved(p.id)?'Saved ✓':'Add to my list'}</button><a class="pgo" href="${dirUrl(p)}" target="_blank" rel="noopener">Directions</a></div></div>`}
 const thumb=(img,label,color)=>img?`<img class="thumb" loading="lazy" src="${esc(img)}" alt="" data-l="${esc((label||'?')[0])}" style="--c:${color}">`:`<div class="thumb" style="--c:${color}">${esc((label||'?')[0])}</div>`;
 const mon=d=>d.toLocaleString('en-US',{month:'short'});
@@ -467,34 +504,38 @@ function snapHeights(){return {peek:parseFloat(getComputedStyle(document.documen
 // ---------- my list ----------
 function ringStatus(i){ // when each ring is next due, based on the last trip you marked done there
   const last=Object.values(visited).filter(v=>v.ring===i).map(v=>v.date).sort().pop();
-  if(!last)return {days:0,text:'Due now'};
+  if(!last)return {days:0,text:'Ready to explore'};
   const due=new Date(last+'T12:00:00');due.setDate(due.getDate()+cad[i]*7);
   const days=Math.ceil((due-new Date())/864e5);
-  return {days,text:days<=0?'Due now':days<=7?'Due this week':days<14?`Next in ${days} days`:`Next in ${Math.round(days/7)} weeks`}}
+  return {days,text:days<=0?'Ready for another adventure':days<=7?'Adventure coming up this week':days<14?`Next adventure in ${days} days`:`Next adventure in ${Math.round(days/7)} weeks`}}
 function savedIn(i){return mylist.filter(x=>x.ring===i)}
 function renderNext(){const el=$('#nextUp');if(!data){el.innerHTML='';return}
   const order=RINGS.map((_,i)=>({i,...ringStatus(i)})).sort((a,b)=>a.days-b.days||a.i-b.i);const n=order[0],r=RINGS[n.i],c=savedIn(n.i).length;
   el.style.setProperty('--c',r.color);
   el.innerHTML=`<span class="dot" style="width:12px;height:12px;border-radius:50%;background:${r.color}"></span>
-   <div><p>${n.text} · ${CADENCE.find(x=>x[0]===cad[n.i])?.[1]}</p><h3>${r.name} · ${r.label}</h3></div>
-   <button type="button" data-browse="${n.i}">${c?`${c} saved`:'Browse'}</button>`}
+   <div><p>Your next adventure</p><h3>${r.name} · ${r.label}</h3></div>
+   <button type="button" data-browse="${n.i}">${c?`${c} saved`:'Explore'}</button>`}
 function listCard(x){const p=(data&&data.places.find(q=>q.id===x.id))||x;const r=RINGS[p.ring]||RINGS[x.ring];
   return `<article class="card" style="--c:${r.color}">${thumb(p.img,p.name,r.color)}
    <div><h3>${p.wiki?`<a href="${esc(p.wiki)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">${esc(p.name)}</a>`:esc(p.name)}</h3>${locLine(p.loc?p:x)}
    <div class="tags"><span class="tag">${r.name}</span><span class="tag plain">${esc(p.cat)}</span>${p.min!=null?`<span class="tag plain">${fmtMin(p.min)}</span>`:''}${inSeason(p)?'<span class="tag" style="--c:#22998b">In season</span>':''}</div></div>
-   <div class="acts"><button class="btn sm" data-done="${esc(x.id)}">Done</button><a href="${dirUrl(p)}" target="_blank" rel="noopener">Go</a><button class="btn sm" data-fly="${esc(x.id)}">Map</button><button class="btn sm" data-add="${esc(x.id)}">Remove</button></div></article>`}
+   ${dayOf(p)}<div class="acts"><button class="btn sm" data-done=""${esc(x.id)}">Been there</button><a href="${dirUrl(p)}" target="_blank" rel="noopener">Go</a><button class="btn sm" data-fly="${esc(x.id)}">Map</button><button class="btn sm" data-add="${esc(x.id)}">Remove</button></div></article>`}
+let openRings=null;
 function renderPlan(){const el=$('#pane-plan');
-  const nudges=RINGS.map((r,i)=>{const s=ringStatus(i),c=savedIn(i).length;return `<div class="nudge${s.days<=7?' due':''}" style="--c:${r.color}"><i></i>
-    <div><b>${r.name} · ${CADENCE.find(x=>x[0]===cad[i])?.[1].toLowerCase()}</b><span>${s.text} · ${c} saved</span></div>
-    <button class="btn sm" data-browse="${i}">Browse</button></div>`}).join('');
-  let html=`<div class="nudges">${nudges}</div>`;
-  if(!mylist.length)html+=`<p class="empty">Your list is empty. Tap <b>Add</b> on any place in Places, or on a dot on the map, to save it here.</p>`;
-  else{RINGS.forEach((r,i)=>{const items=savedIn(i);if(!items.length)return;html+=`<h2 class="ringhead" style="--c:${r.color}"><i></i>${r.name} · ${r.label}</h2>`+items.map(listCard).join('')});
-    html+=`<div class="row"><button class="btn sm" id="copyList">Copy my list</button></div>`}
+  if(!openRings)openRings=new Set(RINGS.map((_,i)=>i).filter(i=>savedIn(i).length));
+  const tiles=RINGS.map((r,i)=>{const s=ringStatus(i),items=savedIn(i),c=items.length,open=c&&openRings.has(i);
+    return `<section class="rtile${s.days<=7?' due':''}${open?' open':''}" style="--c:${r.color}">
+    <div class="nudge" ${c?`data-ring="${i}" role="button" tabindex="0" aria-expanded="${!!open}"`:''}><i></i>
+    <div><b>${r.name} · ${r.label}</b><span>${s.text}${c?` · ${c} saved <em class="chev">${open?'▴':'▾'}</em>`:' · nothing saved yet'}</span></div>
+    <button class="btn sm" data-browse="${i}">Explore</button></div>
+    ${open?`<div class="rlist">${items.map(listCard).join('')}</div>`:''}</section>`}).join('');
+  let html=`<div class="nudges">${tiles}</div>`;
+  if(!mylist.length)html+=`<p class="empty">Nothing saved yet. Tap <b>Explore</b> on a ring, or a dot on the map, and <b>Add</b> anything that sounds fun.</p>`;
+  else html+=`<div class="row"><button class="btn sm" id="copyList">Copy my list</button></div>`;
   el.innerHTML=html;renderNext()}
 function toggleSave(id){
   if(isSaved(id)){mylist=mylist.filter(x=>x.id!==id);toast('Removed from your list')}
-  else{const p=data?.places.find(q=>q.id===id);if(!p)return;mylist.push({id:p.id,name:p.name,cat:p.cat,lat:p.lat,lon:p.lon,img:p.img||'',wiki:p.wiki||'',loc:p.loc||'',ring:p.ring,min:p.min,added:todayKey()});toast(`Added to your list · ${RINGS[p.ring].name}`)}
+  else{const p=data?.places.find(q=>q.id===id);if(!p)return;mylist.push({id:p.id,name:p.name,cat:p.cat,lat:p.lat,lon:p.lon,img:p.img||'',wiki:p.wiki||'',loc:p.loc||'',ring:p.ring,min:p.min,added:todayKey()});openRings?.add(p.ring);toast(`Added to your list · ${RINGS[p.ring].name}`)}
   saveList();renderAll();
   const pop=document.querySelector(`.leaflet-popup .pbtn[data-add="${CSS.escape(id)}"]`);if(pop)pop.textContent=isSaved(id)?'Saved ✓':'Add to my list'}
 function browseRing(i){show.rings=RINGS.map((_,k)=>k===i);saveShow();syncRingLayers();drawPlaces();renderPlaces();fitRings();openTab('places')}
@@ -503,7 +544,7 @@ function browseRing(i){show.rings=RINGS.map((_,k)=>k===i);saveShow();syncRingLay
 // Places: grouped by ring (closest ring first). In each ring the 3 best-known places come first, then the rest closest to farthest.
 function listPlaces(){if(!data)return[];const out=[];
   RINGS.forEach((_,ri)=>{const inRing=data.places.filter(p=>p.ring===ri&&passes(p));
-    const top=[...inRing].sort((a,b)=>score(b)-score(a)).slice(0,3);top.forEach(p=>p._top=true);
+    const top=topPicks(ri);inRing.forEach(p=>p._top=false);top.forEach(p=>p._top=true);
     const rest=inRing.filter(p=>!top.includes(p)).sort((a,b)=>driveEst(a)-driveEst(b));rest.forEach(p=>p._top=false);
     out.push(...top,...rest)});
   return out}
@@ -519,7 +560,7 @@ function renderPlaces(){const el=$('#pane-places');if(!data){el.innerHTML='<p cl
   el.innerHTML=`<p class="lead">${list.length} places · ${on.length===4?'all rings':on.length?'ring '+on.join(', '):'no rings selected'}${show.season?' · in season':''} · ${show.hidden.length?show.hidden.length+' types off':'all types'}. Top picks first in each ring, then closest to farthest.</p>
   ${groups||'<p class="empty">Nothing matches these filters. Turn a ring, a type or "In season" back on.</p>'}`}
 function renderRings(){const el=$('#pane-rings');
-  el.innerHTML=`<p class="lead">Each ring is how far you can drive in that time on real roads. Pick how often you want to explore each one, and My list will nudge you when a ring is due.</p><div class="ringset">
+  el.innerHTML=`<p class="lead">Each ring is how far you can drive in that time on real roads. Pick how often you'd like to get out to each one, and My list will suggest where to go next.</p><div class="ringset">
   ${RINGS.map((r,i)=>{const n=data?data.places.filter(p=>p.ring===i).length:0,v=data?data.places.filter(p=>p.ring===i&&visited[p.id]).length:0;
    return `<div class="ring" style="--c:${r.color}"><span class="dot"></span><h3>${r.name} · ${r.label}</h3>
    <select data-cad="${i}" aria-label="${r.name} cadence">${CADENCE.map(([w,l])=>`<option value="${w}"${cad[i]===w?' selected':''}>${l}</option>`).join('')}</select>
@@ -558,10 +599,10 @@ async function renderEvents(){const el=$('#pane-events');const hol=activeHoliday
       return `<h2 class="ringhead" style="--c:${r.color}"><i></i>${r.name} · ${r.label}</h2>`+list.map(e=>eventCard(e,r)).join('')}).join('')||'<p class="empty">No events found in your rings.</p>')}
   catch(e){box.innerHTML=ideas+`<p class="empty">Couldn't load events (${esc(e.message)}). Check the key and try again.</p>`}}
 function renderMemories(){const el=$('#pane-memories');const list=Object.entries(visited).sort((a,b)=>b[1].date.localeCompare(a[1].date));
-  el.innerHTML=`<p class="lead">Every trip you mark done lands here. Add a note about what made it worth it.</p>`+
+  el.innerHTML=`<p class="lead">Every place you've been lands here. Add a note about what made it special.</p>`+
   (list.map(([id,v])=>{const c=RINGS[v.ring]?.color||'#999';const d=pd(v.date);return `<div class="card" style="--c:${c}">${thumb(v.img,v.name,c)}<div><div class="head"><h3>${esc(v.name)}</h3>${d?dateBox(d):''}</div><div class="tags"><span class="tag">${RINGS[v.ring]?.name||''}</span></div></div>
    <div class="note"><input data-note="${esc(id)}" value="${esc(v.note||'')}" placeholder="What do you want to remember?" aria-label="Note for ${esc(v.name)}"></div></div>`}).join('')
-  ||'<p class="empty">No trips marked done yet. Tap Done on a saved place after you go.</p>')}
+  ||'<p class="empty">No memories yet. After a trip, tap Been there on a saved place and it lands here.</p>')}
 function renderAll(){renderPlan();renderPlaces();renderRings();renderMemories();renderChips();if(data)drawPlaces()}
 function openTab(t){document.querySelectorAll('.tabs button').forEach(x=>x.setAttribute('aria-selected',x.dataset.tab===t));
   document.querySelectorAll('.pane').forEach(p=>p.hidden=p.id!=='pane-'+t);
@@ -578,7 +619,9 @@ async function load(force){
   const key='data2:'+h.lat.toFixed(3)+','+h.lon.toFixed(3);
   const cached=!force&&store.get(key,null);
   if(cached&&Date.now()-cached.t<30*864e5){data=cached;setStatus(`${data.places.length} places across your four rings`);drawRings();renderAll();
-    if(data.places.some(p=>p.loc==null))fillLocs(data.places).then(ok=>{if(ok&&my===loadId){store.set(key,data);renderAll()}});return}
+    data.places.forEach(applyGeo);
+    Promise.all([data.places.some(p=>p.loc==null)?fillLocs(data.places).catch(()=>false):false,fillImgs(data.places).catch(()=>false)])
+      .then(([a,b])=>{if((a||b)&&my===loadId){data.places.forEach(applyGeo);store.set(key,data);renderAll()}});return}
   try{
     const msg=`Drawing your rings from ${h.name.replace(/, United States.*$/,'')}…`;
     setStatus(msg,4);
@@ -591,7 +634,7 @@ async function load(force){
     let places=assignRings(await placesP,polys);
     if(my!==loadId)return;
     setStatus('Checking drive times to top picks…',88);
-    const locP=fillLocs(places).catch(()=>{});
+    const locP=Promise.all([fillLocs(places).catch(()=>{}),fillImgs(places).catch(()=>{})]);
     try{places=await routeShortlist(h,places)}catch{}
     await locP;
     if(my!==loadId)return;
@@ -632,12 +675,15 @@ $('#typesModal').addEventListener('click',e=>{const t=e.target;
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){$('#typesModal').hidden=true;closeSearch()}});
 document.querySelector('.tabs').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(b)openTab(b.dataset.tab)});
 // Add/remove works from the sheet and from map popups
-document.addEventListener('click',e=>{const b=e.target.closest('[data-add]');if(b){e.preventDefault();toggleSave(b.dataset.add)}});
+document.addEventListener('click',e=>{const b=e.target.closest('[data-add]');if(b){e.preventDefault();toggleSave(b.dataset.add)}
+  const n=e.target.closest('[data-near]');if(n){e.preventDefault();e.stopPropagation();const p=data?.places.find(q=>q.id===n.dataset.near);if(p)flyTo(p)}});
+sheet.addEventListener('keydown',e=>{const tile=e.target.closest?.('[data-ring]');if(tile&&(e.key==='Enter'||e.key===' ')&&e.target===tile){e.preventDefault();tile.click()}});
 sheet.addEventListener('click',async e=>{const t=e.target.closest('button,[data-browse]')||e.target;
-  if(t.dataset.browse!=null)return browseRing(+t.dataset.browse);
+  if(t.dataset.browse!=null){e.stopPropagation();return browseRing(+t.dataset.browse)}
+  const tile=e.target.closest('[data-ring]');if(tile&&!e.target.closest('button,a')){const i=+tile.dataset.ring;openRings.has(i)?openRings.delete(i):openRings.add(i);return renderPlan()}
   if(t.dataset.done){const x=mylist.find(q=>q.id===t.dataset.done);if(!x)return;
     visited[x.id]={date:todayKey(),note:'',name:x.name,ring:x.ring,img:x.img||''};store.set('visited',visited);
-    mylist=mylist.filter(q=>q.id!==x.id);saveList();renderAll();return toast('Nice! It moved to Memories. Add a note there.')}
+    mylist=mylist.filter(q=>q.id!==x.id);saveList();renderAll();return toast('Memory made! Add a note in Memories.')}
   if(t.dataset.fly){const p=data?.places.find(x=>x.id===t.dataset.fly)||mylist.find(x=>x.id===t.dataset.fly);if(p)flyTo(p);return}
   if(t.dataset.skip){const id=t.dataset.skip;skipped=skipped.includes(id)?skipped.filter(x=>x!==id):[...skipped,id];store.set('skipped',skipped);return renderAll()}
   if(t.dataset.ev){evMode=t.dataset.ev;store.set('evmode',evMode);return renderEvents()}
